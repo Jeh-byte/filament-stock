@@ -1,0 +1,8 @@
+{
+  "appId": "io.github.jehbyte.filamentstock",
+  "appName": "Filament Stock",
+  "webDir": "www",
+  "loggingBehavior": "production",
+  "server": { "cleartext": true },
+  "plugins": { "CapacitorHttp": { "enabled": true } }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "filament-stock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Filament spool stock (brands + colours). Android APK built with Capacitor; syncs with the Filament Stock PC program over home Wi-Fi.",
+  "dependencies": {
+    "@capacitor/android": "8.5.2",
+    "@capacitor/app": "8.1.1",
+    "@capacitor/core": "8.5.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.5.2"
+  }
+}
