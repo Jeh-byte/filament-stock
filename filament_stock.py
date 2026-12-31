@@ -30,6 +30,9 @@ DATA = HERE / "data"
 STOCK = DATA / "stock.json"
 CONFIG = DATA / "config.json"
 BACKUPS = DATA / "backups"
+# Tested printer settings, written by save_profiles.py after each calibration. Read fresh each sync.
+CALIBRATED = [Path.home() / "Documents/My Filaments/Calibrated Profiles/settings.json",
+              Path("E:/3D Printing/Calibrated Profiles/settings.json")]
 STATIC = {"/": "index.html", "/index.html": "index.html", "/manifest.webmanifest": "manifest.webmanifest"}
 TYPES = {".html": "text/html; charset=utf-8", ".png": "image/png", ".webmanifest": "application/manifest+json"}
 SEEN_MAX = 20000
@@ -74,6 +77,17 @@ def save_stock(d):
     os.replace(tmp, STOCK)
 
 
+def load_calibrated():
+    for p in CALIBRATED:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(d.get("rows"), list):
+                return d
+        except (OSError, ValueError, AttributeError):
+            continue
+    return None   # the app keeps the last copy it had
+
+
 def as_int(v, default=0):
     try:
         return max(0, int(float(v)))
@@ -86,7 +100,7 @@ HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 def clean(d, old=None):
     o = dict(old or {})
-    for k, n in (("name", 50), ("brand", 40), ("mat", 30), ("note", 80)):
+    for k, n in (("name", 50), ("brand", 40), ("mat", 30), ("note", 80), ("sku", 40), ("temp", 40), ("dry", 40)):
         if k in d:
             o[k] = str(d[k])[:n]
     if "hex" in d:
@@ -102,6 +116,8 @@ def clean(d, old=None):
     o.setdefault("mat", "PLA")
     o.setdefault("hex", "#cccccc")
     o.setdefault("note", "")
+    for k in ("sku", "temp", "dry"):
+        o.setdefault(k, "")
     o.setdefault("qty", 0)
     o.setdefault("low", 1)
     o.setdefault("open", 0)
@@ -187,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, f.read_bytes(), TYPES.get(f.suffix, "application/octet-stream"))
 
     def do_POST(self):
+        if self.path.split("?")[0] == "/api/tags":
+            return self.make_tags()
         if self.path.split("?")[0] != "/api/sync":
             return self.send(404, {"error": "not found"})
         if not self.local() and self.headers.get("X-Key", "").strip().upper() != KEY:
@@ -199,7 +217,29 @@ class Handler(BaseHTTPRequestHandler):
         items = apply_ops(body.get("ops", []))
         if not self.local():
             last_phone["t"] = time.time()
-        self.send(200, {"items": items, "now": int(time.time() * 1000)})
+        self.send(200, {"items": items, "cal": load_calibrated(), "now": int(time.time() * 1000)})
+
+    def make_tags(self):
+        """3D-printed swatch tags (tag_builder.py): PC only, opens the plates in the slicer."""
+        if not self.local():
+            return self.send(403, {"error": "PC only"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(min(n, 2_000_000)) or b"{}")
+            tags = [{k: str(t.get(k, ""))[:60] for k in ("name", "brand", "mat", "hex", "temp")}
+                    for t in body.get("tags", [])][:200]
+            if not tags:
+                return self.send(400, {"error": "no tags picked"})
+            printer = body.get("printer") if body.get("printer") in ("U1", "BAMBU") else "C5P"
+            import importlib
+            import tag_builder
+            importlib.reload(tag_builder)   # pick up tag design changes without a restart
+            writing = body.get("writing") if body.get("writing") in ("auto", "black", "white", "same") else "auto"
+            res = tag_builder.make_tags(tags, printer, 4 if body.get("per") == 4 else 1, writing)
+            tag_builder.open_result(res, printer)
+            self.send(200, res)
+        except Exception as e:
+            self.send(500, {"error": f"{type(e).__name__}: {e}"})
 
 
 def main():
@@ -213,7 +253,7 @@ def main():
 
     root = tk.Tk()
     root.title("Filament Stock")
-    root.configure(bg="#e3f3ef")
+    root.configure(bg="#fdf6fb")
     root.resizable(False, False)
     ico = HERE / "filament_stock.ico"
     if ico.exists():
@@ -221,10 +261,10 @@ def main():
             root.iconbitmap(str(ico))
         except Exception:
             pass
-    ink, soft, berry = "#123b36", "#4d7a73", "#00897b"
-    tk.Label(root, text="Filament Stock", font=("Segoe UI", 20, "bold"), bg="#e3f3ef", fg=ink).pack(padx=24, pady=(18, 2), anchor="w")
+    ink, soft, berry = "#3b2d4d", "#6e5f80", "#7650b0"
+    tk.Label(root, text="Filament Stock", font=("Segoe UI", 20, "bold"), bg="#fdf6fb", fg=ink).pack(padx=24, pady=(18, 2), anchor="w")
     tk.Label(root, text="Keep this open so your phone can sync.\nOn the phone: Computer link → type these in once.",
-             font=("Segoe UI", 10), bg="#e3f3ef", fg=soft, justify="left").pack(padx=24, anchor="w")
+             font=("Segoe UI", 10), bg="#fdf6fb", fg=soft, justify="left").pack(padx=24, anchor="w")
     box = tk.Frame(root, bg="white")
     box.pack(padx=24, pady=12, fill="x")
     addr_var = tk.StringVar(value=f"{lan_ip()}:{PORT}")
@@ -232,10 +272,10 @@ def main():
         tk.Label(box, text=label, font=("Segoe UI", 10, "bold"), bg="white", fg=soft).pack(padx=14, pady=(10, 0), anchor="w")
         tk.Entry(box, textvariable=var, font=("Segoe UI", 18, "bold"), fg=ink, relief="flat", bd=0,
                  readonlybackground="white", state="readonly", width=20).pack(padx=14, pady=(0, 6), anchor="w")
-    status = tk.Label(root, text="", font=("Segoe UI", 10), bg="#e3f3ef", fg=soft)
+    status = tk.Label(root, text="", font=("Segoe UI", 10), bg="#fdf6fb", fg=soft)
     status.pack(padx=24, anchor="w")
     tk.Button(root, text="Open filament list", font=("Segoe UI", 12, "bold"), bg=berry, fg="white", relief="flat",
-              activebackground="#00695c", activeforeground="white", padx=16, pady=6,
+              activebackground="#634099", activeforeground="white", padx=16, pady=6,
               command=lambda: webbrowser.open(f"http://localhost:{PORT}/")).pack(padx=24, pady=(10, 20), anchor="w")
 
     def tick():

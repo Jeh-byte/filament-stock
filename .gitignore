@@ -9,3 +9,5 @@ data/
 __pycache__/
 *.tmp
 streamdeck_*backup*.json
+Tags/
+*.before-*.*
